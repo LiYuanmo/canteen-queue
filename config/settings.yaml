@@ -1,0 +1,74 @@
+# 摄像头与检测区域配置
+camera:
+  source: "sample_30s.mp4"
+  width: 640
+  height: 480
+  simulation: false
+  process_fps: 5
+  stream_fps: 15
+roi:
+- 10
+- 20
+- 630
+- 470
+queues:
+- name: 排队区
+  roi:
+  - - 20
+    - 20
+  - - 500
+    - 20
+  - - 500
+    - 470
+  - - 20
+    - 470
+dining_zone:
+- - 500
+  - 20
+- - 630
+  - 20
+- - 630
+  - 470
+- - 500
+  - 470
+exclude_rois:
+- - - 580
+    - 200
+  - - 620
+    - 200
+  - - 620
+    - 450
+  - - 580
+    - 450
+perspective:
+  src_points:
+  - - 0
+    - 480
+  - - 640
+    - 480
+  - - 640
+    - 0
+  - - 0
+    - 0
+  dst_points:
+  - - 50
+    - 480
+  - - 590
+    - 480
+  - - 550
+    - 50
+  - - 90
+    - 50
+algorithm:
+  yolo_model: models/weights/yolo26n.pt
+  conf_threshold: 0.12
+  imgsz: 1280
+  min_height: 8
+  min_aspect_ratio: 0.3
+  max_aspect_ratio: 8.0
+  social_distance: 0.6
+  avg_service_time: 45
+  window_count: 6
+congestion_levels:
+  medium: 5
+  high: 10

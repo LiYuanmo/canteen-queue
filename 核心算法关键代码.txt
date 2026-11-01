@@ -1,0 +1,544 @@
+# 核心算法说明
+
+基于多源数据融合的校园食堂排队实时监测系统，采用三大核心算法：
+STGCN 时空图卷积网络、卡尔曼滤波数据融合、M/M/c 排队论模型。
+
+---
+
+## 一、STGCN 时空图卷积网络
+
+**用途：** 预测各窗口未来到达率，捕捉窗口间时空相关性
+
+### 网络结构
+
+```
+输入 [B, 1, 6, 12]          # 6 窗口 × 过去 12 分钟排队长度
+  ↓
+STGCN Block 1 (1→32 通道)    # 图卷积(K=2) + 时间卷积×2 + BN
+  ↓
+STGCN Block 2 (32→64 通道)   # 图卷积(K=2) + 时间卷积×2 + BN
+  ↓
+全连接层 (768→6)
+  ↓
+输出 [B, 6, 6]               # 6 窗口 × 未来 6 分钟预测
+```
+
+### 1.1 ChebNet 图卷积层
+
+```python
+class GraphConvolution(nn.Module):
+    """Chebyshev 滤波器图卷积，捕捉窗口间空间依赖"""
+
+    def __init__(self, in_channels, out_channels, K=2, bias=True):
+        super().__init__()
+        self.K = K
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        # 权重: [in_channels, out_channels, K+1]
+        # K+1 个 Chebyshev 多项式对应 K+1 个权重
+        self.weight = nn.Parameter(torch.empty(in_channels, out_channels, K + 1))
+        self.bias = nn.Parameter(torch.zeros(out_channels)) if bias else None
+        nn.init.xavier_uniform_(self.weight)
+
+    def cheb_polynomials(self, L, K):
+        """计算 K+1 阶 Chebyshev 多项式 T_0(L), T_1(L), ..., T_K(L)"""
+        N = L.shape[0]
+        T = [torch.eye(N, device=L.device)]   # T_0 = I
+        if K < 1:
+            return T
+        T.append(L)                            # T_1 = L
+        for k in range(2, K + 1):
+            T.append(2 * torch.mm(L, T[-1]) - T[-2])  # T_k = 2L·T_{k-1} - T_{k-2}
+        return T
+
+    def forward(self, x, L):
+        """
+        x: [B, C_in, N, T]    L: 归一化拉普拉斯矩阵 [N, N]
+        return: [B, C_out, N, T]
+        """
+        B, Cin, N, T = x.shape
+        T_polys = self.cheb_polynomials(L, self.K)
+        out = torch.zeros(B, self.out_channels, N, T, device=x.device)
+        for k in range(self.K + 1):
+            # einsum: b=batch, c=in_ch, s=src, t=time, n=tgt, o=out_ch
+            out += torch.einsum('bcst,sn,co->bont',
+                                x, T_polys[k], self.weight[:, :, k])
+        if self.bias is not None:
+            out += self.bias.view(1, -1, 1, 1)  # [1, C_out, 1, 1] 广播
+        return out
+```
+
+### 1.2 STGCN Block（图卷积 + 双时间卷积）
+
+```python
+class STGCNBlock(nn.Module):
+    """一个 STGCN 块: 空间图卷积 + 时间卷积×2 + BatchNorm"""
+
+    def __init__(self, in_channels, out_channels, K=2):
+        super().__init__()
+        self.graph_conv = GraphConvolution(in_channels, out_channels, K)
+        # 时间维一维卷积: kernel=(1,3), 空间维1、时间维3
+        self.temporal1 = nn.Conv2d(out_channels, out_channels,
+                                   kernel_size=(1, 3), padding=(0, 1))
+        self.temporal2 = nn.Conv2d(out_channels, out_channels,
+                                   kernel_size=(1, 3), padding=(0, 1))
+        self.bn = nn.BatchNorm2d(out_channels)
+
+    def forward(self, x, L):
+        x = self.graph_conv(x, L)      # 空间维图卷积 → [B, C_out, N, T]
+        x = F.relu(self.temporal1(x))  # 时间维卷积 1
+        x = F.relu(self.temporal2(x))  # 时间维卷积 2
+        x = self.bn(x)                 # 批归一化
+        return x
+```
+
+### 1.3 STGCN 完整模型
+
+```python
+class STGCN(nn.Module):
+    """
+    完整 STGCN 模型
+    结构: 2 个 STGCN Block + 全连接输出层
+    """
+
+    def __init__(self, num_nodes=6, num_features=1,
+                 num_timesteps_input=12, num_timesteps_output=6, K=2):
+        super().__init__()
+        self.num_nodes = num_nodes
+        self.num_features = num_features
+        self.num_timesteps_input = num_timesteps_input
+        self.num_timesteps_output = num_timesteps_output
+        self.K = K
+        # 两个 STGCN 块: 通道 1→32→64
+        self.block1 = STGCNBlock(num_features, 32, K)
+        self.block2 = STGCNBlock(32, 64, K)
+        # 全连接输出: 64×T_in → T_out
+        self.fc = nn.Linear(64 * num_timesteps_input, num_timesteps_output)
+        self._adj_matrix = None
+
+    def build_adjacency(self, adj_matrix=None):
+        """构建对称归一化拉普拉斯矩阵"""
+        if adj_matrix is None:
+            adj_matrix = np.ones((self.num_nodes, self.num_nodes))
+            np.fill_diagonal(adj_matrix, 0)
+        adj = torch.tensor(adj_matrix, dtype=torch.float32)
+        # 对称归一化: Â = D^(-1/2) · A · D^(-1/2)
+        deg = adj.sum(dim=1).clamp(min=1e-8)
+        d_inv = torch.pow(deg, -0.5)
+        A_hat = d_inv.unsqueeze(1) * adj * d_inv.unsqueeze(0)
+        # 缩放拉普拉斯: L = (2/λ_max) · I - Â
+        L_max = torch.linalg.eigvalsh(A_hat).max()
+        self._adj_matrix = (2 / L_max.clamp(min=1e-8)) * \
+                           torch.eye(self.num_nodes) - A_hat
+        return self._adj_matrix
+
+    def forward(self, x, adj_matrix=None):
+        """
+        x: [B, 1, 6, 12] → [B, 6, 6]
+        """
+        if self._adj_matrix is None or adj_matrix is not None:
+            self._adj_matrix = self.build_adjacency(adj_matrix)
+        L = self._adj_matrix.to(x.device)
+
+        x = self.block1(x, L)   # [B, 32, 6, 12]
+        x = self.block2(x, L)   # [B, 64, 6, 12]
+        # 展平: [B, 6, 64, 12] → [B, 6, 768]
+        x = x.permute(0, 2, 1, 3).reshape(x.size(0), self.num_nodes, -1)
+        x = self.fc(x)          # [B, 6, 6]
+        return x
+
+
+def count_parameters(model):
+    """统计模型可训练参数数量"""
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
+```
+
+---
+
+## 二、卡尔曼滤波数据融合
+
+**用途：** 将 YOLOv8 检测人数与人工录入数据加权融合，修正检测偏差
+
+### 融合流程
+
+```
+AI 检测人数 (YOLOv8)
+    ↓ ×0.7
+入口流量数据 (人工录入) ──→ 加权融合 ──→ 卡尔曼滤波 ──→ 融合人数
+    ↓ ×0.3                        ↑
+窗口事件修正 (开窗/关窗/沸腾) ──────┘
+```
+
+### 2.1 卡尔曼滤波器
+
+```python
+class KalmanFilter:
+    """一维卡尔曼滤波，用于排队人数平滑"""
+
+    def __init__(self, initial_state=0, initial_covariance=1.0,
+                 process_noise=0.1, measurement_noise=1.0):
+        self.x = initial_state       # 状态估计（当前人数）
+        self.P = initial_covariance  # 估计协方差
+        self.Q = process_noise       # 过程噪声
+        self.R = measurement_noise   # 测量噪声
+
+    def predict(self):
+        """预测步：协方差 += 过程噪声"""
+        self.P += self.Q
+
+    def update(self, measurement):
+        """更新步：用测量值修正状态估计"""
+        K = self.P / (self.P + self.R)                    # 卡尔曼增益
+        self.x = self.x + K * (measurement - self.x)      # 状态修正
+        self.P = (1 - K) * self.P                         # 协方差更新
+        return self.x
+```
+
+### 2.2 数据融合过滤器
+
+```python
+class DataFusionFilter:
+    """多源数据融合：AI检测 + 入口流量 + 窗口事件"""
+
+    def __init__(self):
+        self.kalman_filter = KalmanFilter()
+        self.history = []
+        self.history_window = 10     # 滑动窗口大小
+        self.event_adjustment = 0    # 事件修正值
+        self.last_event_time = 0
+
+    def add_measurement(self, ai_count, entry_flow=None, timestamp=None):
+        """
+        输入: AI检测人数 + 可选入口流量
+        输出: 融合后的人数估计
+        """
+        self.history.append(ai_count)
+        if len(self.history) > self.history_window:
+            self.history.pop(0)
+
+        # 1. 加入事件修正（开窗/关窗/沸腾）
+        adjusted = ai_count + self.event_adjustment
+
+        # 2. 融合入口流量（30% 权重）
+        if entry_flow is not None:
+            adjusted = adjusted * 0.7 + entry_flow * 0.3
+
+        # 3. 卡尔曼滤波
+        self.kalman_filter.predict()
+        fused = self.kalman_filter.update(adjusted)
+
+        # 4. 事件修正 5 分钟后衰减清零
+        if timestamp - self.last_event_time > 300:
+            self.event_adjustment = 0
+
+        return max(0, int(round(fused)))
+
+    def add_window_event(self, window_id, event_type, timestamp=None):
+        """窗口事件修正：沸腾(-2)、开窗(-1)、关窗(+1)"""
+        self.last_event_time = timestamp
+        if event_type == 'boiling':
+            self.event_adjustment -= 2   # 沸腾导致人数减少
+        elif event_type == 'open':
+            self.event_adjustment -= 1   # 开新窗口减少排队
+        elif event_type == 'close':
+            self.event_adjustment += 1   # 关窗口增加排队
+
+    def get_smoothed_count(self):
+        """获取滑动窗口平滑值"""
+        if self.history:
+            return int(round(np.mean(self.history)))
+        return 0
+```
+
+### 多源融合权重
+
+| 数据源 | 权重 | 说明 |
+|--------|------|------|
+| YOLOv8 检测 | 70% | 实时但可能有偏差 |
+| 入口流量 | 30% | 人工录入，校准参考 |
+| 窗口事件 | 修正值 | 开窗-1、关窗+1、沸腾-2 |
+
+---
+
+## 三、M/M/c 排队论等待时间预测
+
+**用途：** 根据到达率 λ 和服务率 μ 计算理论等待时间
+
+### 模型假设
+
+| 符号 | 含义 | 假设 |
+|------|------|------|
+| M | 到达过程 | 泊松分布（到达率 λ） |
+| M | 服务时间 | 指数分布（服务率 μ） |
+| c | 服务台数 | 窗口数量 |
+
+### 核心公式
+
+```
+利用率:       ρ = λ / (c × μ)
+
+空闲概率:     P0 = [ Σ(λ/μ)ⁿ/n!, n=0..c-1
+                     + (λ/μ)ᶜ / (c! × (1-ρ)) ]⁻¹
+
+队列长度:     Lq = (λ/μ)ᶜ × ρ × P0 / [c! × (1-ρ)²]
+
+等待时间:     Wq = Lq / λ
+```
+
+### 3.1 M/M/c 计算器
+
+```python
+class MMcCalculator:
+    """
+    M/M/c 排队论计算器
+
+    M: 到到达过程服从泊松分布（到达率 λ）
+    M: 服务时间服从指数分布（服务率 μ）
+    c: c 个服务台（窗口数）
+    """
+
+    def __init__(self, num_windows, avg_service_time_seconds=45):
+        """
+        :param num_windows: 窗口数量 c
+        :param avg_service_time_seconds: 平均服务时间（秒/人）
+        """
+        self.c = num_windows
+        # 服务率 μ = 60 / 服务时间秒数（人/分钟）
+        self.mu = 60.0 / avg_service_time_seconds
+
+    def calculate_wait_time(self, arrival_rate):
+        """计算平均等待时间（分钟），ρ≥1 返回 inf"""
+        if arrival_rate <= 0:
+            return 0.0
+
+        service_capacity = self.c * self.mu   # 总服务率
+        rho = arrival_rate / service_capacity  # 利用率
+
+        if rho >= 1.0:
+            return float('inf')               # 系统崩溃
+
+        # P0: 系统空闲概率
+        sum_terms = sum((arrival_rate ** n) / (math.factorial(n) * (self.mu ** n))
+                        for n in range(self.c))
+        last = (arrival_rate ** self.c) / \
+               (math.factorial(self.c) * (self.mu ** self.c) * (1 - rho))
+        P0 = 1.0 / (sum_terms + last)
+
+        # Lq: 队列中平均等待人数
+        Lq = ((arrival_rate ** self.c) * (self.mu ** self.c) * rho * P0) / \
+             (math.factorial(self.c) * (self.mu ** self.c) * ((1 - rho) ** 2))
+
+        # Wq: 平均等待时间（分钟）= Lq / λ
+        Wq = Lq / arrival_rate
+        return round(Wq, 2)
+
+    def get_congestion_level(self, wait_time):
+        """根据等待时间判断拥堵等级"""
+        if wait_time < 2:
+            return "畅通"
+        elif wait_time < 5:
+            return "中等"
+        elif wait_time < 10:
+            return "拥挤"
+        else:
+            return "严重拥挤"
+
+    def calculate_all_windows(self, arrival_rates):
+        """计算所有窗口的等待时间"""
+        results = {}
+        for i, rate in enumerate(arrival_rates):
+            wait = self.calculate_wait_time(float(rate))
+            results[f"窗口{i+1}"] = {
+                "arrival_rate": round(float(rate), 2),
+                "wait_time": wait,
+                "congestion": self.get_congestion_level(wait)
+            }
+        return results
+```
+
+### 3.2 STGCN + M/M/c 融合预测器
+
+```python
+class STGCNFusionPredictor:
+    """
+    STGCN + M/M/c 融合预测器
+    流程: STGCN预测排队长度 → 反归一化 → 差分计算到达率 → M/M/c计算等待时间
+    """
+
+    def __init__(self, model, num_windows=6,
+                 avg_service_time_normal=45,    # 普通窗口 45 秒/人
+                 avg_service_time_noodle=60,   # 面食窗口 60 秒/人
+                 normal_window_ratio=2.0,       # 普通:面食 = 2:1
+                 y_raw_mean=0.0, y_raw_std=1.0, # 归一化参数
+                 time_step_minutes=1.0):
+        self.model = model
+        self.num_windows = num_windows
+        self.y_raw_mean = y_raw_mean
+        self.y_raw_std = y_raw_std
+        self.time_step = time_step_minutes
+
+        # 窗口划分: 6 个窗口 → 4 普通 + 2 面食
+        n_normal = int(num_windows * normal_window_ratio / (1 + normal_window_ratio))
+        n_noodle = num_windows - n_normal
+
+        # 两个独立的 M/M/c 计算器
+        self.mmc_normal = MMcCalculator(n_normal, avg_service_time_normal)
+        self.mmc_noodle = MMcCalculator(n_noodle, avg_service_time_noodle)
+        self.window_types = ["普通"] * n_normal + ["面食"] * n_noodle
+
+    @torch.no_grad()
+    def predict(self, past_queue):
+        """
+        :param past_queue: [1, 1, 6, 12] 过去 12 步排队长度
+        :return: 各窗口到达率 + 等待时间 + 调度建议
+        """
+        # 1. STGCN 预测未来排队长度（归一化值）
+        pred_norm = self.model(past_queue)  # [1, 6, 6]
+
+        # 2. 反归一化 → 真实排队长度
+        pred_real = pred_norm[0].cpu().numpy() * self.y_raw_std + self.y_raw_mean
+        pred_real = np.maximum(pred_real, 0)
+
+        # 3. 差分计算到达率
+        #    排队变化: ΔQ = λ×Δt - μ×c×Δt
+        #    到达率:   λ = ΔQ/Δt + μ×c
+        delta_q = np.diff(pred_real, axis=1) / self.time_step
+        avg_delta = delta_q.mean(axis=1)  # [6]
+
+        rates = np.zeros(self.num_windows)
+        for i in range(self.num_windows):
+            if self.window_types[i] == "普通":
+                service_cap = self.mmc_normal.c * self.mmc_normal.mu
+            else:
+                service_cap = self.mmc_noodle.c * self.mmc_noodle.mu
+            rate = avg_delta[i] + service_cap
+            rate = min(rate, service_cap * 0.95)  # 上限: 不超过 95% 服务能力
+            rates[i] = max(0.0, rate)
+
+        # 4. M/M/c 计算等待时间
+        results = {"normal_windows": {}, "noodle_windows": {}, "all_windows": {}}
+        for i, rate in enumerate(rates):
+            if self.window_types[i] == "普通":
+                wait = self.mmc_normal.calculate_wait_time(rate)
+                results["normal_windows"][f"普通窗口{i+1}"] = {
+                    "arrival_rate": round(rate, 2),
+                    "wait_time": wait,
+                    "congestion": self.mmc_normal.get_congestion_level(wait)
+                }
+            else:
+                wait = self.mmc_noodle.calculate_wait_time(rate)
+                results["noodle_windows"][f"面食窗口{i+1}"] = {
+                    "arrival_rate": round(rate, 2),
+                    "wait_time": wait,
+                    "congestion": self.mmc_noodle.get_congestion_level(wait)
+                }
+            results["all_windows"][f"窗口{i+1}"] = {
+                "type": self.window_types[i],
+                "arrival_rate": round(rate, 2),
+                "wait_time": wait
+            }
+
+        # 5. 调度建议
+        results["advice"] = self._generate_advice(results)
+        return results
+
+    def _generate_advice(self, results):
+        """生成调度建议: 推荐最短等待窗口"""
+        min_w, min_t = None, float('inf')
+        max_w, max_t = None, 0
+        for wid, info in results["all_windows"].items():
+            if info["wait_time"] < min_t:
+                min_t, min_w = info["wait_time"], wid
+            if info["wait_time"] > max_t:
+                max_t, max_w = info["wait_time"], wid
+        return {
+            "recommended_window": min_w,
+            "recommended_wait_time": min_t,
+            "avoid_window": max_w,
+            "avoid_wait_time": max_t,
+            "strategy": "引导人流到等待时间最短的窗口"
+        }
+
+
+def create_fusion_predictor(model, num_windows=6,
+                            avg_service_time_normal=45,
+                            avg_service_time_noodle=60,
+                            y_raw_mean=0.0, y_raw_std=1.0):
+    """创建融合预测器的工厂函数"""
+    return STGCNFusionPredictor(
+        model=model, num_windows=num_windows,
+        avg_service_time_normal=avg_service_time_normal,
+        avg_service_time_noodle=avg_service_time_noodle,
+        y_raw_mean=y_raw_mean, y_raw_std=y_raw_std)
+```
+
+### 参数配置
+
+| 参数 | 普通窗口 | 面食窗口 |
+|------|----------|----------|
+| 窗口数 c | 4 | 2 |
+| 服务时间 | 156 秒/人 | 88 秒/人 |
+| 服务率 μ | 0.38 人/分钟 | 0.68 人/分钟 |
+| 来源 | wei_speed.csv（8 组真实数据） | 同左 |
+
+---
+
+## 四、完整数据流水线
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                     完整数据流水线                       │
+├─────────────────────────────────────────────────────────┤
+│                                                         │
+│  摄像头视频                                              │
+│    ↓                                                    │
+│  YOLOv8 + ByteTrack → 排队人数                          │
+│    ↓                                                    │
+│  ┌────────────────────┐                                 │
+│  │ 卡尔曼滤波融合      │ ← 入口流量 + 窗口事件           │
+│  │ (KalmanFilter)     │                                 │
+│  └────────────────────┘                                 │
+│    ↓                                                    │
+│  融合排队序列 [6窗口 × 12步]                             │
+│    ↓                                                    │
+│  ┌────────────────────┐                                 │
+│  │ STGCN 时空图卷积   │                                 │
+│  │ (ChebNet + 时间卷积)│                                │
+│  └────────────────────┘                                 │
+│    ↓                                                    │
+│  未来排队预测 → 差分 → 到达率 λ                         │
+│    ↓                                                    │
+│  ┌────────────────────┐                                 │
+│  │ M/M/c 排队论       │ ← 服务率 μ                      │
+│  │ (Wq = Lq/λ)       │                                 │
+│  └────────────────────┘                                 │
+│    ↓                                                    │
+│  等待时间 + 拥堵等级 + 调度建议                          │
+│                                                         │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 五、系统参数
+
+| 参数 | 值 | 说明 |
+|------|-----|------|
+| 窗口数 N | 6 | 4 普通 + 2 面食 |
+| 输入步长 T_in | 12 | 过去 12 分钟 |
+| 输出步长 T_out | 6 | 预测未来 6 分钟 |
+| Chebyshev 阶数 K | 2 | 图卷积多项式阶数 |
+| 模型参数量 | 42,054 | 2 个 STGCN Block + FC |
+| 训练样本数 | 600 | 基于真实数据增强 |
+| 普通:面食配比 | 2.92:1 | 来自 xi_ratio.csv |
+
+## 六、真实数据来源
+
+| 文件 | 内容 | 数据量 |
+|------|------|--------|
+| lu_yuan_entrance.csv | 入口每分钟进入人数 | 52 点 |
+| wei_speed.csv | 普通/面食窗口服务速度 | 8 组 |
+| xi_ratio.csv | 普通/面食窗口人数配比 | 14 组 |
+
+采集地点：上海市第二中学（梅陇校区）怡禾楼食堂
+采集时段：晚餐 17:00-18:50

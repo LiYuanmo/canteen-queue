@@ -1,0 +1,9 @@
+ultralytics>=8.4.9
+opencv-python-headless
+flask
+pyyaml
+pandas
+numpy
+scikit-learn
+torch
+torch-geometric

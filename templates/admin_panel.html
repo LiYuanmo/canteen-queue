@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>管理指挥中心 - AI 校园食堂监测</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Noto Sans SC', 'sans-serif'],
+                        tech: ['Orbitron', 'sans-serif'],
+                    },
+                    colors: {
+                        neon: {
+                            cyan: '#00F0FF',
+                            purple: '#B026FF',
+                            green: '#39FF14',
+                            red: '#FF003C',
+                        },
+                        dark: {
+                            bg: '#020617',
+                            card: 'rgba(15, 23, 42, 0.7)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #020617;
+            color: #e2e8f0;
+            overflow-x: hidden;
+            background-image: 
+                radial-gradient(circle at 50% 50%, rgba(176, 38, 255, 0.03), transparent 70%);
+        }
+
+        .tech-card {
+            background: var(--tw-colors-dark-card);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .tech-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 2px;
+            background: linear-gradient(90deg, transparent, var(--tw-colors-neon-purple), transparent);
+            animation: pulse-line 3s infinite;
+        }
+
+        @keyframes pulse-line {
+            0%, 100% { opacity: 0.3; }
+            50% { opacity: 1; }
+        }
+
+        #log-container {
+            height: 400px;
+            overflow-y: auto;
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            font-family: 'JetBrains Mono', 'Courier New', monospace;
+            padding: 1rem;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(176, 38, 255, 0.3) transparent;
+        }
+
+        #log-container::-webkit-scrollbar { width: 4px; }
+        #log-container::-webkit-scrollbar-thumb { background: rgba(176, 38, 255, 0.3); border-radius: 2px; }
+
+        .log-entry {
+            border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+            padding: 4px 0;
+            font-size: 0.75rem;
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: translateX(0); } }
+
+        .config-view {
+            font-size: 0.75rem;
+            color: #94a3b8;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            padding: 1.5rem;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .stat-hud {
+            text-align: center;
+            padding: 1.5rem;
+            border-right: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .stat-hud:last-child { border-right: none; }
+
+        .reveal {
+            opacity: 0;
+            transform: scale(0.98);
+            animation: reveal-scale 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        @keyframes reveal-scale { to { opacity: 1; transform: scale(1); } }
+    </style>
+</head>
+
+<body class="min-h-screen flex flex-col antialiased selection:bg-neon-purple selection:text-white">
+
+    <!-- Navbar -->
+    <nav class="sticky top-0 z-50 tech-card rounded-none border-t-0 border-l-0 border-r-0 border-b border-white/5 bg-dark-bg/90 backdrop-blur-3xl mb-8">
+        <div class="max-w-[1600px] mx-auto px-8 h-20 flex items-center justify-between">
+            <div class="flex items-center space-x-4">
+                <i class="fa-solid fa-server text-neon-purple text-2xl animate-pulse"></i>
+                <div>
+                    <h1 class="text-xl font-black tracking-[0.2em] text-white uppercase">管理指挥 <span class="text-neon-purple">中心</span></h1>
+                    <p class="text-[9px] font-tech text-gray-500 tracking-[0.4em]">SYSTEM ADMINISTRATOR PRIVILEGES</p>
+                </div>
+            </div>
+            
+            <div class="flex items-center space-x-8">
+                <div class="flex space-x-6 text-[11px] font-tech uppercase tracking-widest">
+                    <a href="/admin" class="text-neon-purple border-b border-neon-purple pb-1">主工作台</a>
+                    <a href="/simulation" class="text-gray-500 hover:text-white transition-colors">仿真测试</a>
+                </div>
+                <div class="h-10 w-[1px] bg-white/10"></div>
+                <div class="flex items-center space-x-4">
+                    <img src="https://ui-avatars.com/api/?name=Admin&background=B026FF&color=fff" class="w-9 h-9 rounded-full border border-neon-purple/50">
+                    <div class="text-right">
+                        <p class="text-sm font-bold text-gray-200">管理员: {{ username }}</p>
+                        <p class="text-[9px] text-neon-purple font-tech">系统管理员权限</p>
+                    </div>
+                    <a href="/logout" class="ml-4 px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/30 rounded-lg transition-all text-xs font-bold uppercase">退出系统</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="flex-grow max-w-[1600px] mx-auto w-full px-8 pb-12">
+        <div class="grid lg:grid-cols-12 gap-8">
+            
+            <!-- Left Column: Core Monitoring -->
+            <div class="lg:col-span-7 space-y-8">
+                <!-- Video Stream -->
+                <div class="tech-card reveal">
+                    <div class="p-4 border-b border-white/5 flex justify-between items-center bg-white/5">
+                        <div class="flex items-center space-x-3">
+                            <i class="fa-solid fa-satellite text-neon-cyan text-sm"></i>
+                            <span class="text-[11px] font-tech text-gray-400 tracking-widest uppercase">核心视觉感知流</span>
+                        </div>
+                        <span class="px-2 py-0.5 rounded bg-neon-red/10 text-neon-red text-[9px] font-tech border border-neon-red/30 uppercase tracking-tighter">加密传输中</span>
+                    </div>
+                    <div class="p-2">
+                        <div class="relative rounded-lg overflow-hidden border border-white/5 bg-black">
+                            <img id="video-frame" src="{{ url_for('video_feed') }}" alt="管理员视频监控" class="w-full h-auto opacity-90">
+                            <div class="absolute inset-0 pointer-events-none border-[1px] border-white/5"></div>
+                        </div>
+                        <div id="video-controls" class="mt-4 hidden">
+                            <div class="flex items-center justify-between gap-4">
+                                <div class="text-[10px] font-tech text-gray-400 tracking-widest uppercase">
+                                    <span id="video-time">--:--</span>
+                                    <span class="text-gray-600">/</span>
+                                    <span id="video-duration">--:--</span>
+                                </div>
+                                <div class="text-[10px] font-tech text-gray-600 tracking-widest uppercase">
+                                    <span id="video-idx">--</span>
+                                </div>
+                            </div>
+                            <input id="video-slider" type="range" min="0" max="0" value="0" class="w-full mt-3">
+                            <div class="mt-4 grid grid-cols-2 gap-3">
+                                <div class="text-[10px] font-tech text-gray-400 tracking-widest uppercase">分窗口人数</div>
+                                <div id="queue-counts" class="text-right text-[10px] font-tech text-gray-500 tracking-widest uppercase">--</div>
+                            </div>
+                            <div class="mt-5 border-t border-white/5 pt-5">
+                                <div class="flex items-center justify-between">
+                                    <div class="text-[10px] font-tech text-gray-400 tracking-widest uppercase">ROI 标定</div>
+                                    <button id="btn-save-roi" class="px-3 py-1 rounded bg-neon-purple/10 text-neon-purple text-[10px] font-tech border border-neon-purple/30 uppercase tracking-widest">保存</button>
+                                </div>
+                                <div class="mt-3 grid grid-cols-3 gap-3">
+                                    <select id="roi-target" class="w-full bg-black/30 border border-white/10 rounded px-2 py-2 text-[10px] text-gray-300 font-tech">
+                                        <option value="roi">总ROI</option>
+                                        <option value="queue:0">队列1</option>
+                                        <option value="queue:1">队列2</option>
+                                        <option value="exclude:0">排除区1</option>
+                                    </select>
+                                    <button id="btn-start-draw" class="control-btn rounded px-3 py-2 text-[10px] font-tech uppercase tracking-widest">开始绘制</button>
+                                    <button id="btn-clear-target" class="control-btn rounded px-3 py-2 text-[10px] font-tech uppercase tracking-widest">清空</button>
+                                </div>
+                                <div class="mt-3 text-[10px] text-gray-500 font-tech tracking-widest uppercase">
+                                    <span id="roi-hint">在画面上拖动框选区域</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Config View -->
+                <div class="tech-card reveal" style="animation-delay: 0.2s;">
+                    <div class="p-4 border-b border-white/5 flex justify-between items-center bg-white/5">
+                        <h3 class="text-[11px] font-tech text-gray-400 tracking-widest uppercase">内核参数配置</h3>
+                        <i class="fa-solid fa-sliders text-gray-600"></i>
+                    </div>
+                    <div class="p-6">
+                        <pre class="config-view"><code>{{ config | tojson(indent=2) }}</code></pre>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: Stats & Logs -->
+            <div class="lg:col-span-5 space-y-8">
+                <!-- Real-time Stats HUD -->
+                <div class="tech-card grid grid-cols-3 reveal" style="animation-delay: 0.1s;">
+                    <div class="stat-hud">
+                        <p class="text-[9px] font-tech text-gray-500 uppercase tracking-widest">排队人数</p>
+                        <p class="text-3xl font-black text-neon-cyan mt-1 font-tech" id="count">--</p>
+                    </div>
+                    <div class="stat-hud">
+                        <p class="text-[9px] font-tech text-gray-500 uppercase tracking-widest">预估等待</p>
+                        <p class="text-3xl font-black text-white mt-1 font-tech" id="wait-time">--</p>
+                    </div>
+                    <div class="stat-hud">
+                        <p class="text-[9px] font-tech text-gray-500 uppercase tracking-widest">系统负载</p>
+                        <p class="text-xl font-black mt-1 font-tech" id="status">--</p>
+                    </div>
+                </div>
+
+                <!-- Terminal Logs -->
+                <div class="tech-card reveal" style="animation-delay: 0.3s;">
+                    <div class="p-4 border-b border-white/5 flex justify-between items-center bg-white/5">
+                        <h3 class="text-[11px] font-tech text-gray-400 tracking-widest uppercase">系统实时日志终端</h3>
+                        <button onclick="fetchLogs()" class="text-neon-green hover:text-white transition-colors">
+                            <i class="fa-solid fa-rotate-right text-xs"></i> 刷新
+                        </button>
+                    </div>
+                    <div class="p-2">
+                        <div id="log-container">
+                            <div class="text-gray-600 text-xs italic tracking-widest animate-pulse">正在建立与日志服务器的连接...</div>
+                        </div>
+                    </div>
+                    <div class="p-3 bg-white/5 text-[9px] font-tech text-gray-600 flex justify-between items-center">
+                        <span>STDOUT_READER_V4.0</span>
+                        <span class="text-neon-green">实时流推送激活</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="https://cdn.bootcdn.net/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+    <script>
+        const CONFIG = {{ config | tojson }};
+        let videoMeta = null;
+        let videoSeekTimer = null;
+        let roiConfig = null;
+        let isDrawing = false;
+        let drawStart = null;
+        let currentIdx = 0;
+
+        function formatTime(seconds) {
+            const s = Math.max(0, Math.floor(seconds));
+            const m = Math.floor(s / 60);
+            const r = s % 60;
+            return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+        }
+
+        function renderStats(data) {
+            $('#count').text(data.count);
+            $('#wait-time').text(data.wait_time + '分');
+
+            let statusEl = $('#status');
+            let statusText = String(data.congestion || '').split(' ')[0];
+
+            let displayStatus = "正常";
+            if(statusText.includes("Red")) displayStatus = "拥挤";
+            else if(statusText.includes("Yellow")) displayStatus = "适中";
+            else displayStatus = "畅通";
+
+            statusEl.text(displayStatus);
+
+            if(String(data.congestion || '').includes('Red')) {
+                statusEl.css('color', '#FF003C').css('text-shadow', '0 0 10px rgba(255,0,60,0.5)');
+            } else if (String(data.congestion || '').includes('Yellow')) {
+                statusEl.css('color', '#FDEE00').css('text-shadow', '0 0 10px rgba(253,238,0,0.5)');
+            } else {
+                statusEl.css('color', '#39FF14').css('text-shadow', '0 0 10px rgba(57,255,20,0.5)');
+            }
+
+            const queues = data.queues || {};
+            const parts = Object.keys(queues).map(k => `${k}:${queues[k]}`);
+            $('#queue-counts').text(parts.length ? parts.join('  ') : '--');
+        }
+
+        async function fetchVideoMeta() {
+            const res = await fetch('/api/video_meta');
+            if (!res.ok) return null;
+            return await res.json();
+        }
+
+        async function fetchRoiConfig() {
+            const res = await fetch('/api/roi_config');
+            if (!res.ok) return null;
+            return await res.json();
+        }
+
+        async function saveRoiConfig() {
+            if (!roiConfig) return false;
+            const res = await fetch('/api/roi_config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    roi: roiConfig.roi,
+                    queues: roiConfig.queues,
+                    exclude_rois: roiConfig.exclude_rois
+                })
+            });
+            return res.ok;
+        }
+
+        async function seekVideo(idx) {
+            const res = await fetch(`/api/video_frame?idx=${idx}`);
+            if (!res.ok) return null;
+            return await res.json();
+        }
+
+        function syncRoiTargetOptions() {
+            const sel = document.getElementById('roi-target');
+            const cur = sel.value;
+            sel.innerHTML = '';
+            const optRoi = document.createElement('option');
+            optRoi.value = 'roi';
+            optRoi.textContent = '总ROI';
+            sel.appendChild(optRoi);
+            (roiConfig?.queues || []).forEach((q, i) => {
+                const o = document.createElement('option');
+                o.value = `queue:${i}`;
+                o.textContent = q?.name ? q.name : `队列${i + 1}`;
+                sel.appendChild(o);
+            });
+            (roiConfig?.exclude_rois || []).forEach((_, i) => {
+                const o = document.createElement('option');
+                o.value = `exclude:${i}`;
+                o.textContent = `排除区${i + 1}`;
+                sel.appendChild(o);
+            });
+            sel.value = cur && [...sel.options].some(o => o.value === cur) ? cur : 'roi';
+        }
+
+        function setTargetRoi(rect) {
+            const sel = document.getElementById('roi-target').value;
+            if (!roiConfig) return;
+            if (sel === 'roi') {
+                roiConfig.roi = rect;
+                return;
+            }
+            const [kind, idxStr] = sel.split(':');
+            const idx = Number(idxStr);
+            if (kind === 'queue') {
+                roiConfig.queues = roiConfig.queues || [];
+                while (roiConfig.queues.length <= idx) roiConfig.queues.push({ name: `队列${roiConfig.queues.length + 1}`, roi: null });
+                roiConfig.queues[idx].roi = rect;
+                return;
+            }
+            if (kind === 'exclude') {
+                roiConfig.exclude_rois = roiConfig.exclude_rois || [];
+                while (roiConfig.exclude_rois.length <= idx) roiConfig.exclude_rois.push(null);
+                roiConfig.exclude_rois[idx] = rect;
+            }
+        }
+
+        function clearTargetRoi() {
+            const sel = document.getElementById('roi-target').value;
+            if (!roiConfig) return;
+            if (sel === 'roi') {
+                roiConfig.roi = null;
+                return;
+            }
+            const [kind, idxStr] = sel.split(':');
+            const idx = Number(idxStr);
+            if (kind === 'queue' && roiConfig.queues && roiConfig.queues[idx]) roiConfig.queues[idx].roi = null;
+            if (kind === 'exclude' && roiConfig.exclude_rois && roiConfig.exclude_rois[idx]) roiConfig.exclude_rois[idx] = null;
+        }
+
+        function updateStats() {
+            $.getJSON('/api/stats', function (data) {
+                renderStats(data);
+            });
+        }
+
+        function fetchLogs() {
+            $.getJSON('/api/logs', function (data) {
+                const container = $('#log-container');
+                container.empty();
+                if (data.logs && data.logs.length > 0) {
+                    data.logs.forEach(line => {
+                        container.append(`<div class="log-entry text-gray-400"><span class="text-neon-purple mr-2">>>></span>${line}</div>`);
+                    });
+                    container.scrollTop(container[0].scrollHeight);
+                } else {
+                    container.append('<div class="text-gray-600 text-xs">暂无新日志条目</div>');
+                }
+            });
+        }
+
+        $(document).ready(() => {
+            fetchLogs();
+            setInterval(fetchLogs, 5000);
+
+            fetchVideoMeta().then(meta => {
+                videoMeta = meta;
+                if (meta && meta.is_file) {
+                    $('#video-frame').attr('src', '');
+                    $('#video-controls').removeClass('hidden');
+                    $('#video-duration').text(formatTime(meta.actual_duration_sec || 0));
+                    const maxIdx = Math.max(0, (meta.frames || 1) - 1);
+                    $('#video-slider').attr('max', String(maxIdx));
+                    $('#video-slider').val(0);
+                    $('#video-idx').text(`#0/${maxIdx}`);
+                    $('#video-time').text(formatTime(0));
+
+                    fetchRoiConfig().then(cfg => {
+                        roiConfig = cfg;
+                        syncRoiTargetOptions();
+                    });
+
+                    const doSeek = (idx) => {
+                        currentIdx = idx;
+                        seekVideo(idx).then(payload => {
+                            if (!payload) return;
+                            $('#video-frame').attr('src', `data:image/jpeg;base64,${payload.image_b64}`);
+                            $('#video-idx').text(`#${payload.idx}/${maxIdx}`);
+                            $('#video-time').text(formatTime(payload.time_sec || 0));
+                            renderStats(payload.stats || {});
+                        });
+                    };
+
+                    doSeek(0);
+
+                    $('#video-slider').on('input', function() {
+                        const idx = Number(this.value);
+                        $('#video-idx').text(`#${idx}/${maxIdx}`);
+                        if (videoSeekTimer) clearTimeout(videoSeekTimer);
+                        videoSeekTimer = setTimeout(() => {
+                            doSeek(idx);
+                        }, 120);
+                    });
+
+                    $('#btn-start-draw').on('click', () => {
+                        isDrawing = true;
+                        drawStart = null;
+                        $('#roi-hint').text('按住鼠标拖拽框选，然后松开');
+                    });
+
+                    $('#btn-clear-target').on('click', () => {
+                        clearTargetRoi();
+                        syncRoiTargetOptions();
+                        $('#roi-hint').text('已清空当前目标ROI，点击保存生效');
+                    });
+
+                    $('#btn-save-roi').on('click', async () => {
+                        const ok = await saveRoiConfig();
+                        $('#roi-hint').text(ok ? '已保存，下一帧生效' : '保存失败');
+                    });
+
+                    $('#video-frame').on('mousedown', function(ev) {
+                        if (!isDrawing || !roiConfig) return;
+                        const img = ev.currentTarget;
+                        const rect = img.getBoundingClientRect();
+                        drawStart = { x: ev.clientX - rect.left, y: ev.clientY - rect.top, w: rect.width, h: rect.height };
+                        ev.preventDefault();
+                    });
+
+                    $(document).on('mousemove', function(ev) {
+                        if (!isDrawing || !drawStart) return;
+                        const img = document.getElementById('video-frame');
+                        const rect = img.getBoundingClientRect();
+                        const x = ev.clientX - rect.left;
+                        const y = ev.clientY - rect.top;
+                        const x1 = Math.max(0, Math.min(drawStart.x, x));
+                        const y1 = Math.max(0, Math.min(drawStart.y, y));
+                        const x2 = Math.min(rect.width, Math.max(drawStart.x, x));
+                        const y2 = Math.min(rect.height, Math.max(drawStart.y, y));
+                        $('#roi-hint').text(`选区: ${Math.round(x1)},${Math.round(y1)} → ${Math.round(x2)},${Math.round(y2)}`);
+                    });
+
+                    $(document).on('mouseup', function(ev) {
+                        if (!isDrawing || !drawStart || !roiConfig) return;
+                        const img = document.getElementById('video-frame');
+                        const rect = img.getBoundingClientRect();
+                        const x = ev.clientX - rect.left;
+                        const y = ev.clientY - rect.top;
+                        const x1p = Math.max(0, Math.min(drawStart.x, x));
+                        const y1p = Math.max(0, Math.min(drawStart.y, y));
+                        const x2p = Math.min(rect.width, Math.max(drawStart.x, x));
+                        const y2p = Math.min(rect.height, Math.max(drawStart.y, y));
+
+                        const bw = roiConfig.base_width || CONFIG.camera?.width || 640;
+                        const bh = roiConfig.base_height || CONFIG.camera?.height || 480;
+                        const sx = bw / rect.width;
+                        const sy = bh / rect.height;
+                        const roiNew = [Math.round(x1p * sx), Math.round(y1p * sy), Math.round(x2p * sx), Math.round(y2p * sy)];
+
+                        setTargetRoi(roiNew);
+                        syncRoiTargetOptions();
+                        isDrawing = false;
+                        drawStart = null;
+                        $('#roi-hint').text('已更新当前目标ROI，点击保存生效');
+                    });
+                } else {
+                    $('#video-frame').attr('src', '{{ url_for('video_feed') }}');
+                    updateStats();
+                    setInterval(updateStats, 2000);
+                }
+            });
+        });
+    </script>
+</body>
+
+</html>

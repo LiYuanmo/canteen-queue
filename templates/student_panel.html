@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>学生端数据中心 - AI 校园食堂监测</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Noto Sans SC', 'sans-serif'],
+                        tech: ['Orbitron', 'sans-serif'],
+                    },
+                    colors: {
+                        neon: {
+                            cyan: '#00F0FF',
+                            green: '#39FF14',
+                            yellow: '#FDEE00',
+                            red: '#FF003C',
+                        },
+                        dark: {
+                            bg: '#020617',
+                            card: 'rgba(15, 23, 42, 0.6)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #020617;
+            color: #e2e8f0;
+            overflow-x: hidden;
+            background-image: 
+                radial-gradient(circle at 10% 20%, rgba(0, 240, 255, 0.05), transparent 40%),
+                radial-gradient(circle at 90% 80%, rgba(176, 38, 255, 0.05), transparent 40%);
+        }
+
+        /* Glassmorphism Card Enhanced */
+        .tech-card {
+            background: var(--tw-colors-dark-card);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 20px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.4);
+            position: relative;
+            overflow: hidden;
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .tech-card::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(135deg, rgba(0, 240, 255, 0.05) 0%, transparent 50%, rgba(0, 240, 255, 0.05) 100%);
+            pointer-events: none;
+        }
+
+        .tech-card:hover {
+            transform: translateY(-5px);
+            border-color: rgba(0, 240, 255, 0.3);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 20px rgba(0, 240, 255, 0.1);
+        }
+
+        /* Entrance Animation */
+        .reveal {
+            opacity: 0;
+            transform: translateY(20px);
+            animation: reveal-anim 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        @keyframes reveal-anim {
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .delay-1 { animation-delay: 0.1s; }
+        .delay-2 { animation-delay: 0.2s; }
+        .delay-3 { animation-delay: 0.3s; }
+        .delay-4 { animation-delay: 0.4s; }
+
+        /* Video Feed Scanning */
+        .scan-line {
+            position: absolute;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.8), transparent);
+            top: 0;
+            left: 0;
+            animation: scan 4s linear infinite;
+            z-index: 10;
+        }
+
+        @keyframes scan {
+            0% { top: 0%; opacity: 0; }
+            50% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+
+        .text-glow-cyan { text-shadow: 0 0 15px rgba(0, 240, 255, 0.6); }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(0, 240, 255, 0.2); border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(0, 240, 255, 0.4); }
+    </style>
+</head>
+
+<body class="min-h-screen flex flex-col antialiased selection:bg-neon-cyan selection:text-black">
+
+    <!-- Navbar -->
+    <nav class="sticky top-0 z-50 tech-card rounded-none border-t-0 border-l-0 border-r-0 border-b border-white/5 bg-dark-bg/80 backdrop-blur-2xl mb-8">
+        <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
+            <div class="flex items-center space-x-4">
+                <div class="w-10 h-10 bg-neon-cyan/10 rounded-lg flex items-center justify-center border border-neon-cyan/30">
+                    <i class="fa-solid fa-brain text-neon-cyan animate-pulse"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-black tracking-widest text-white uppercase">校园食堂 <span class="text-neon-cyan">AI 监测系统</span></h1>
+                    <p class="text-[9px] font-tech text-gray-500 tracking-[0.3em]">AI-DRIVEN ANALYTICS CORE</p>
+                </div>
+            </div>
+            
+            <div class="flex items-center space-x-8">
+                <div class="hidden lg:flex flex-col items-end">
+                    <span class="text-[10px] text-gray-500 font-tech uppercase tracking-widest">当前活跃节点</span>
+                    <span class="text-xs text-neon-green">一食堂 / 1楼</span>
+                </div>
+                <div class="h-10 w-[1px] bg-white/10"></div>
+                <div class="flex items-center space-x-4">
+                    <div class="text-right">
+                        <p class="text-sm font-bold text-gray-200">用户：{{ username }}</p>
+                        <p class="text-[10px] text-neon-cyan font-tech">学生访问权限</p>
+                    </div>
+                    <a href="/logout" class="group relative px-4 py-2 overflow-hidden rounded-lg">
+                        <div class="absolute inset-0 bg-red-500/10 group-hover:bg-red-500/20 transition-colors"></div>
+                        <span class="relative text-xs text-red-500 font-bold uppercase tracking-widest">退出系统</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="flex-grow max-w-7xl mx-auto w-full px-6 pb-12">
+        <div class="grid lg:grid-cols-12 gap-8">
+            
+            <!-- Left: Video Feed (Large) -->
+            <div class="lg:col-span-8 space-y-8">
+                <div class="tech-card reveal delay-1">
+                    <div class="p-4 border-b border-white/5 flex justify-between items-center bg-white/5">
+                        <div class="flex items-center space-x-3">
+                            <span class="w-2 h-2 bg-neon-cyan rounded-full shadow-[0_0_10px_#00F0FF]"></span>
+                            <span class="text-xs font-tech text-gray-400 tracking-widest uppercase">实时感知画面 (LIVE)</span>
+                        </div>
+                        <div class="flex items-center space-x-4">
+                            <span class="text-[10px] font-tech text-gray-500">帧率: <span class="text-neon-green">30.2 FPS</span></span>
+                            <span class="text-[10px] font-tech text-gray-500">延迟: <span class="text-neon-cyan">18ms</span></span>
+                        </div>
+                    </div>
+                    
+                    <div class="relative aspect-video bg-black overflow-hidden group">
+                        <div class="scan-line"></div>
+                        <img src="{{ url_for('video_feed') }}" alt="监控视频流" class="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity duration-700">
+                        
+                        <!-- HUD Overlays -->
+                        <div class="absolute top-8 left-1/2 -translate-x-1/2 font-tech text-[10px] tracking-[0.5em] text-neon-cyan/50 uppercase">
+                            AI 视觉感知激活 / YOLO-v8
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Chart Card -->
+                <div class="tech-card p-8 reveal delay-3">
+                    <div class="flex justify-between items-center mb-8">
+                        <div>
+                            <h3 class="text-lg font-bold text-white uppercase tracking-widest">客流趋势预测</h3>
+                            <p class="text-xs text-gray-500 font-tech mt-1 tracking-widest">未来 60 分钟推演</p>
+                        </div>
+                        <div class="flex space-x-2">
+                            <span class="px-3 py-1 bg-neon-cyan/10 border border-neon-cyan/20 rounded-full text-[10px] text-neon-cyan uppercase font-tech tracking-widest">AI 模型建模中</span>
+                        </div>
+                    </div>
+                    <div class="h-64">
+                        <canvas id="forecastChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: Stats (Sidebar) -->
+            <div class="lg:col-span-4 space-y-8">
+                <!-- Status HUD -->
+                <div class="grid grid-cols-2 gap-6">
+                    <div class="tech-card p-6 flex flex-col items-center justify-center text-center reveal delay-1">
+                        <span class="text-[10px] font-tech text-gray-500 uppercase tracking-widest mb-2">当前排队</span>
+                        <div class="flex items-baseline">
+                            <span id="current-count" class="text-5xl font-black text-neon-cyan text-glow-cyan font-tech transition-all">--</span>
+                        </div>
+                        <span class="text-[10px] text-neon-cyan/60 font-tech mt-2">实时感知人数</span>
+                    </div>
+                    <div class="tech-card p-6 flex flex-col items-center justify-center text-center reveal delay-2">
+                        <span class="text-[10px] font-tech text-gray-500 uppercase tracking-widest mb-2">预估等待</span>
+                        <div class="flex items-baseline">
+                            <span id="wait-time" class="text-5xl font-black text-white font-tech transition-all">--</span>
+                            <span class="text-xs ml-1 text-gray-500 font-tech tracking-widest uppercase">分</span>
+                        </div>
+                        <span class="text-[10px] text-gray-600 font-tech mt-2 tracking-widest uppercase">系统估算时间</span>
+                    </div>
+                </div>
+
+                <!-- Congestion Index -->
+                <div class="tech-card p-8 reveal delay-3">
+                    <div class="flex justify-between items-center mb-6">
+                        <h3 class="text-xs font-tech text-gray-400 uppercase tracking-widest">拥堵指数</h3>
+                        <span id="status-text" class="text-xs font-bold font-tech tracking-widest px-2 py-1 rounded bg-neon-green/10 text-neon-green uppercase border border-neon-green/30">正常</span>
+                    </div>
+                    <div class="relative h-2 bg-white/5 rounded-full overflow-hidden border border-white/5">
+                        <div id="status-bar" class="absolute top-0 left-0 h-full bg-neon-green shadow-[0_0_15px_#39FF14] transition-all duration-1000 ease-out" style="width: 20%;"></div>
+                    </div>
+                    <div class="flex justify-between mt-4 text-[9px] text-gray-600 font-tech uppercase tracking-[0.2em]">
+                        <span>畅通</span>
+                        <span>适中</span>
+                        <span>拥挤</span>
+                    </div>
+                </div>
+
+                <!-- Smart Advice -->
+                <div class="tech-card reveal delay-4">
+                    <div class="p-1">
+                        <div class="bg-gradient-to-br from-neon-cyan/20 to-transparent p-8 rounded-[19px]">
+                            <div class="flex items-center space-x-3 mb-4">
+                                <i class="fa-solid fa-lightbulb text-neon-yellow text-xl"></i>
+                                <h3 class="text-xs font-tech text-white uppercase tracking-widest">AI 智能就餐建议</h3>
+                            </div>
+                            <p id="suggestion" class="text-sm text-gray-300 leading-relaxed font-light italic border-l-2 border-neon-cyan/50 pl-4 py-2">
+                                正在分析实时数据流，为您生成最佳决策建议...
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <script src="https://cdn.bootcdn.net/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+    <script>
+        // Chart Config
+        let chartInstance = null;
+        function initChart() {
+            const ctx = document.getElementById('forecastChart').getContext('2d');
+            const gradient = ctx.createLinearGradient(0, 0, 0, 200);
+            gradient.addColorStop(0, 'rgba(0, 240, 255, 0.4)');
+            gradient.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: ['现在', '10分', '20分', '30分', '40分', '50分', '60分'],
+                    datasets: [{
+                        data: [0, 0, 0, 0, 0, 0, 0],
+                        borderColor: '#00F0FF',
+                        backgroundColor: gradient,
+                        borderWidth: 3,
+                        pointRadius: 0,
+                        pointHoverRadius: 6,
+                        pointHoverBackgroundColor: '#00F0FF',
+                        pointHoverBorderColor: '#fff',
+                        pointHoverBorderWidth: 2,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: { 
+                            beginAtZero: true, 
+                            grid: { color: 'rgba(255, 255, 255, 0.03)' },
+                            ticks: { color: '#64748b', font: { family: 'Orbitron', size: 9 } }
+                        },
+                        x: { 
+                            grid: { display: false },
+                            ticks: { color: '#64748b', font: { family: 'Orbitron', size: 9 } }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false,
+                            backgroundColor: 'rgba(2, 6, 23, 0.9)',
+                            titleFont: { family: 'Noto Sans SC', size: 11 },
+                            bodyFont: { family: 'Noto Sans SC', size: 11 },
+                            padding: 12,
+                            borderColor: 'rgba(0, 240, 255, 0.2)',
+                            borderWidth: 1
+                        }
+                    }
+                }
+            });
+        }
+
+        function updateStats() {
+            $.getJSON('/api/stats', function (data) {
+                $('#current-count').text(data.count);
+                $('#wait-time').text(data.wait_time);
+
+                const statusBar = document.getElementById('status-bar');
+                const statusText = document.getElementById('status-text');
+                let percent = (data.count / 100) * 100;
+                if(percent > 100) percent = 100;
+                statusBar.style.width = `${percent}%`;
+                
+                if (data.congestion.includes('Green')) {
+                    statusBar.style.backgroundColor = '#39FF14';
+                    statusBar.style.boxShadow = '0 0 15px #39FF14';
+                    statusText.innerText = '畅通';
+                    statusText.style.color = '#39FF14';
+                    statusText.style.borderColor = 'rgba(57, 255, 20, 0.3)';
+                } else if (data.congestion.includes('Yellow')) {
+                    statusBar.style.backgroundColor = '#FDEE00';
+                    statusBar.style.boxShadow = '0 0 15px #FDEE00';
+                    statusText.innerText = '适中';
+                    statusText.style.color = '#FDEE00';
+                    statusText.style.borderColor = 'rgba(253, 238, 0, 0.3)';
+                } else {
+                    statusBar.style.backgroundColor = '#FF003C';
+                    statusBar.style.boxShadow = '0 0 15px #FF003C';
+                    statusText.innerText = '拥挤';
+                    statusText.style.color = '#FF003C';
+                    statusText.style.borderColor = 'rgba(255, 0, 60, 0.3)';
+                }
+
+                $('#suggestion').text(data.advice || '');
+
+                if (chartInstance && data.forecast) {
+                    chartInstance.data.datasets[0].data = data.forecast;
+                    chartInstance.update('none');
+                }
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initChart();
+            updateStats();
+            setInterval(updateStats, 2000);
+        });
+    </script>
+</body>
+
+</html>

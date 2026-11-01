@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>实时监控看板 - AI 校园食堂</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Noto Sans SC', 'sans-serif'],
+                        tech: ['Orbitron', 'sans-serif'],
+                    },
+                    colors: {
+                        neon: {
+                            cyan: '#00F0FF',
+                            green: '#39FF14',
+                            yellow: '#FDEE00',
+                            red: '#FF003C',
+                        },
+                        dark: {
+                            bg: '#020617',
+                            card: 'rgba(15, 23, 42, 0.7)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #020617;
+            color: #e2e8f0;
+            overflow-x: hidden;
+            background-image: 
+                radial-gradient(circle at 50% 0%, rgba(0, 240, 255, 0.05), transparent 70%);
+        }
+
+        .tech-card {
+            background: var(--tw-colors-dark-card);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 20px;
+            box-shadow: 0 15px 45px rgba(0, 0, 0, 0.5);
+            position: relative;
+            overflow: hidden;
+            transition: all 0.4s ease;
+        }
+
+        .tech-card:hover {
+            border-color: rgba(0, 240, 255, 0.2);
+        }
+
+        .video-container {
+            position: relative;
+            background-color: #000;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid rgba(0, 240, 255, 0.1);
+        }
+
+        .scan-line {
+            position: absolute;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #00F0FF, transparent);
+            top: 0;
+            animation: scan 4s linear infinite;
+            z-index: 10;
+            opacity: 0.5;
+        }
+
+        @keyframes scan { 0% { top: -10%; } 100% { top: 110%; } }
+
+        .stat-value {
+            font-family: 'Orbitron', sans-serif;
+            font-weight: 900;
+            text-shadow: 0 0 10px rgba(0, 240, 255, 0.3);
+        }
+
+        .reveal {
+            opacity: 0;
+            transform: translateY(15px);
+            animation: reveal-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes reveal-up { to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+
+<body class="min-h-screen flex flex-col antialiased selection:bg-neon-cyan selection:text-black">
+    <nav class="sticky top-0 z-50 tech-card rounded-none border-t-0 border-l-0 border-r-0 border-b border-white/5 bg-dark-bg/80 backdrop-blur-3xl mb-12">
+        <div class="max-w-7xl mx-auto px-8 h-20 flex items-center justify-between">
+            <div class="flex items-center space-x-4">
+                <i class="fa-solid fa-microchip text-neon-cyan text-2xl animate-pulse"></i>
+                <h1 class="text-xl font-black tracking-widest text-white uppercase">校园食堂 <span class="text-neon-cyan">AI 实时监测看板</span></h1>
+            </div>
+            <div class="flex items-center space-x-4">
+                <span class="text-[9px] font-tech text-neon-green bg-neon-green/10 px-3 py-1 rounded border border-neon-green/30 tracking-[0.2em] uppercase">节点在线 (Active)</span>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container mx-auto px-8 max-w-7xl">
+        <div class="grid lg:grid-cols-12 gap-10">
+            <!-- Surveillance Section -->
+            <div class="lg:col-span-8 space-y-8 reveal">
+                <div class="tech-card">
+                    <div class="px-6 py-4 flex justify-between items-center border-b border-white/5 bg-white/5">
+                        <div class="flex items-center space-x-3">
+                            <i class="fa-solid fa-video text-neon-cyan text-sm"></i>
+                            <span class="text-[11px] font-tech text-gray-400 tracking-[0.2em] uppercase">实时数据采集流 (LIVE)</span>
+                        </div>
+                        <div class="flex items-center space-x-3">
+                            <span class="w-1.5 h-1.5 bg-red-500 rounded-full animate-ping"></span>
+                            <span class="text-[10px] font-tech text-gray-400">录制中</span>
+                        </div>
+                    </div>
+                    <div class="p-2">
+                        <div class="video-container relative aspect-video">
+                            <div class="scan-line"></div>
+                            <img src="{{ url_for('video_feed') }}" alt="监控画面" class="w-full h-full object-cover opacity-80">
+                            
+                            <!-- UI Overlays -->
+                            <div class="absolute top-6 left-6 w-8 h-8 border-t-2 border-l-2 border-neon-cyan/20"></div>
+                            <div class="absolute top-6 right-6 w-8 h-8 border-t-2 border-r-2 border-neon-cyan/20"></div>
+                            <div class="absolute bottom-6 left-6 w-8 h-8 border-b-2 border-l-2 border-neon-cyan/20"></div>
+                            <div class="absolute bottom-6 right-6 w-8 h-8 border-b-2 border-r-2 border-neon-cyan/20"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Dashboard Section -->
+            <div class="lg:col-span-4 space-y-6">
+                <!-- Count Card -->
+                <div class="tech-card p-8 text-center reveal" style="animation-delay: 0.1s;">
+                    <h3 class="text-[10px] font-tech text-gray-500 uppercase tracking-widest mb-2">当前排队人数</h3>
+                    <div class="stat-value text-6xl text-neon-cyan" id="count">--</div>
+                    <p class="text-[9px] text-gray-600 font-tech mt-3 tracking-widest uppercase">视觉感知引擎运行中</p>
+                </div>
+
+                <!-- Wait Card -->
+                <div class="tech-card p-8 text-center reveal" style="animation-delay: 0.2s;">
+                    <h3 class="text-[10px] font-tech text-gray-500 uppercase tracking-widest mb-2">预估等待耗时</h3>
+                    <div class="flex items-baseline justify-center">
+                        <span id="wait-time" class="stat-value text-6xl text-white">--</span>
+                        <span class="text-xs ml-2 text-gray-500 font-tech">分钟</span>
+                    </div>
+                </div>
+
+                <!-- Status Card -->
+                <div class="tech-card p-8 text-center reveal" style="animation-delay: 0.3s;">
+                    <h3 class="text-[10px] font-tech text-gray-500 uppercase tracking-widest mb-2">系统综合负载</h3>
+                    <div class="stat-value text-4xl" id="status">--</div>
+                </div>
+                
+                <!-- Advice Card -->
+                <div class="tech-card reveal" style="animation-delay: 0.4s;">
+                    <div class="bg-gradient-to-br from-neon-cyan/10 to-transparent p-8">
+                        <h3 class="text-[10px] font-tech text-gray-400 uppercase tracking-widest mb-4 flex items-center">
+                            <i class="fa-solid fa-microchip text-neon-cyan mr-2"></i> AI 智能调度建议
+                        </h3>
+                        <p id="suggestion" class="text-sm text-gray-300 leading-relaxed font-light italic border-l-2 border-neon-cyan/50 pl-4 py-1">
+                            正在接入遥测数据流...
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="mt-auto py-12 text-center">
+        <div class="h-[1px] w-24 bg-white/10 mx-auto mb-6"></div>
+        <p class="text-[9px] font-tech text-gray-600 tracking-[0.4em] uppercase">校园食堂统一监测接口 v2.5</p>
+    </footer>
+
+    <script src="https://cdn.bootcdn.net/ajax/libs/jquery/3.6.0/jquery.min.js"></script>
+    <script>
+        function updateStats() {
+            $.getJSON('/api/stats', function(data) {
+                $('#count').text(data.count);
+                $('#wait-time').text(data.wait_time);
+                $('#suggestion').text(data.advice || '');
+                
+                let statusText = data.congestion;
+                let statusColor = '';
+                let displayStatus = "正常";
+                
+                if(statusText.includes('Green')) {
+                    statusColor = '#39FF14';
+                    displayStatus = "畅通";
+                } else if(statusText.includes('Yellow')) {
+                    statusColor = '#FDEE00';
+                    displayStatus = "适中";
+                } else if(statusText.includes('Red')) {
+                    statusColor = '#FF003C';
+                    displayStatus = "拥挤";
+                }
+                
+                $('#status').text(displayStatus).css('color', statusColor).css('text-shadow', `0 0 10px ${statusColor}44`);
+            });
+        }
+
+        setInterval(updateStats, 2000);
+        $(document).ready(updateStats);
+    </script>
+</body>
+</html>

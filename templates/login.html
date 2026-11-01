@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>系统身份认证 - AI 校园食堂监测</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Noto Sans SC', 'sans-serif'],
+                        tech: ['Orbitron', 'sans-serif'],
+                    },
+                    colors: {
+                        neon: {
+                            cyan: '#00F0FF',
+                            purple: '#B026FF',
+                            green: '#39FF14',
+                            red: '#FF003C',
+                        },
+                        dark: {
+                            bg: '#020617',
+                            card: 'rgba(15, 23, 42, 0.7)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        :root {
+            --glow-color: rgba(0, 240, 255, 0.4);
+        }
+
+        body {
+            background-color: #020617;
+            color: #e2e8f0;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* Animated Background Grid */
+        .bg-grid {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-image: 
+                linear-gradient(rgba(0, 240, 255, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 240, 255, 0.05) 1px, transparent 1px);
+            background-size: 50px 50px;
+            mask-image: radial-gradient(circle at center, black, transparent 80%);
+            z-index: -1;
+            transform: perspective(1000px) rotateX(60deg) translateY(-100px);
+            animation: grid-move 20s linear infinite;
+        }
+
+        @keyframes grid-move {
+            0% { background-position: 0 0; }
+            100% { background-position: 0 500px; }
+        }
+
+        /* Floating Glow Orbs */
+        .orb {
+            position: absolute;
+            width: 400px;
+            height: 400px;
+            border-radius: 50%;
+            filter: blur(100px);
+            z-index: -1;
+            opacity: 0.3;
+            animation: orb-float 20s ease-in-out infinite alternate;
+        }
+
+        @keyframes orb-float {
+            0% { transform: translate(-20%, -20%) scale(1); }
+            100% { transform: translate(20%, 20%) scale(1.2); }
+        }
+
+        /* Ultra Tech Card */
+        .tech-card {
+            background: var(--tw-colors-dark-card);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(0, 240, 255, 0.2);
+            border-radius: 24px;
+            box-shadow: 
+                0 25px 50px -12px rgba(0, 0, 0, 0.5),
+                inset 0 0 20px rgba(0, 240, 255, 0.05);
+            padding: 48px;
+            width: 100%;
+            max-width: 460px;
+            position: relative;
+            animation: card-appear 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        @keyframes card-appear {
+            0% { opacity: 0; transform: translateY(30px) scale(0.95); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        /* Decorative Corners */
+        .corner {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            border-color: #00F0FF;
+            opacity: 0.6;
+        }
+        .corner-tl { top: 20px; left: 20px; border-top: 2px solid; border-left: 2px solid; }
+        .corner-tr { top: 20px; right: 20px; border-top: 2px solid; border-right: 2px solid; }
+        .corner-bl { bottom: 20px; left: 20px; border-bottom: 2px solid; border-left: 2px solid; }
+        .corner-br { bottom: 20px; right: 20px; border-bottom: 2px solid; border-right: 2px solid; }
+
+        /* Input Styling */
+        .input-tech {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: #fff;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+
+        .input-tech:focus {
+            outline: none;
+            border-color: #00F0FF;
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.2), inset 0 2px 4px rgba(0, 0, 0, 0.3);
+            background: rgba(0, 0, 0, 0.6);
+        }
+
+        /* Button Glow Effect */
+        .btn-glow {
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(90deg, #00F0FF, #B026FF);
+            color: white;
+            transition: all 0.4s ease;
+        }
+
+        .btn-glow::after {
+            content: '';
+            position: absolute;
+            top: -50%; left: -50%;
+            width: 200%; height: 200%;
+            background: linear-gradient(45deg, transparent, rgba(255,255,255,0.3), transparent);
+            transform: rotate(45deg);
+            transition: 0.8s;
+            opacity: 0;
+        }
+
+        .btn-glow:hover::after {
+            left: 100%;
+            opacity: 1;
+        }
+
+        .btn-glow:hover {
+            box-shadow: 0 0 20px rgba(0, 240, 255, 0.6);
+            transform: translateY(-2px);
+        }
+
+        .text-glow { text-shadow: 0 0 10px rgba(0, 240, 255, 0.5); }
+    </style>
+</head>
+
+<body class="selection:bg-neon-cyan selection:text-black">
+    <div class="bg-grid"></div>
+    <div class="orb bg-neon-cyan top-0 left-0"></div>
+    <div class="orb bg-neon-purple bottom-0 right-0" style="animation-delay: -5s;"></div>
+
+    <div class="tech-card">
+        <div class="corner corner-tl"></div>
+        <div class="corner corner-tr"></div>
+        <div class="corner corner-bl"></div>
+        <div class="corner corner-br"></div>
+
+        <div class="text-center mb-10">
+            <div class="inline-block relative">
+                <div class="absolute inset-0 bg-neon-cyan blur-2xl opacity-20"></div>
+                <i class="fa-solid fa-shield-halved text-5xl text-neon-cyan mb-4 relative z-10 animate-pulse"></i>
+            </div>
+            <h3 class="text-3xl font-black text-white tracking-[0.2em] uppercase text-glow">身份认证</h3>
+            <div class="flex items-center justify-center space-x-2 mt-3">
+                <span class="h-[1px] w-8 bg-neon-cyan/30"></span>
+                <p class="text-neon-cyan font-tech text-[10px] tracking-[0.4em] uppercase opacity-80">食堂 AI 核心系统</p>
+                <span class="h-[1px] w-8 bg-neon-cyan/30"></span>
+            </div>
+        </div>
+
+        {% if error %}
+        <div class="bg-red-500/10 border border-red-500/30 text-red-400 p-4 rounded-xl mb-8 text-sm flex items-center justify-center space-x-3">
+            <i class="fa-solid fa-triangle-exclamation animate-bounce"></i>
+            <span>{{ error }}</span>
+        </div>
+        {% endif %}
+
+        <form action="/login" method="POST" class="space-y-6">
+            <div class="group">
+                <label for="username" class="block text-gray-400 text-[10px] font-tech tracking-widest mb-2 group-focus-within:text-neon-cyan transition-colors">账户标识符 / ACCOUNT_ID</label>
+                <div class="relative">
+                    <i class="fa-solid fa-hashtag absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-neon-cyan transition-colors"></i>
+                    <input type="text" class="input-tech w-full py-4 pl-12 pr-4 rounded-xl text-sm" id="username" name="username" placeholder="请输入学号或管理员账号" required>
+                </div>
+            </div>
+            <div class="group">
+                <label for="password" class="block text-gray-400 text-[10px] font-tech tracking-widest mb-2 group-focus-within:text-neon-cyan transition-colors">安全密钥 / SECURITY_CODE</label>
+                <div class="relative">
+                    <i class="fa-solid fa-key absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-neon-cyan transition-colors"></i>
+                    <input type="password" class="input-tech w-full py-4 pl-12 pr-4 rounded-xl text-sm" id="password" name="password" placeholder="请输入访问密码" required>
+                </div>
+            </div>
+            <div class="pt-6">
+                <button type="submit" class="btn-glow w-full py-4 rounded-xl font-tech font-black tracking-widest text-sm flex items-center justify-center group">
+                    <span>授权并登录 (AUTHENTICATE)</span>
+                    <i class="fa-solid fa-arrow-right-long ml-3 group-hover:translate-x-1 transition-transform"></i>
+                </button>
+            </div>
+        </form>
+
+        <div class="mt-10 flex flex-col items-center">
+            <div class="text-[9px] text-gray-500 font-tech tracking-[0.2em] mb-3">仅限授权终端访问</div>
+        </div>
+    </div>
+</body>
+
+</html>

@@ -31,11 +31,11 @@ db = DatabaseManager(os.path.join(os.path.dirname(__file__), 'canteen.db'))
 zone_manager = ZoneManager()
 zone_manager.load_zones_from_config(config)
 fusion_filter = DataFusionFilter()
+predictor = WaitTimePredictor()
 
 # 以下全局变量由 _apply_loaded_config() 在启动时从 settings.yaml 加载
-# 修改配置后通过 /api/reload-config 热重载，无需重启服务
-detector = None          # QueueDetector: YOLOv8 + ByteTrack 排队检测
-predictor = None         # WaitTimePredictor: M/M/c 排队论等待时间预测
+# 修改配置后通过 /api/roi_config 热重载，无需重启服务
+detector = None          # QueueDetector: 延迟初始化，权重缺失时不影响 Web 服务启动
 camera_source = None     # 摄像头源 (int=设备号, str=视频文件路径)
 simulation_mode = False  # True 时使用本地视频而非实时摄像头
 camera_ref_width = 640   # 参考分辨率宽（用于坐标归一化）
@@ -57,6 +57,23 @@ current_stats = {
     "tracked_ids": []
 }
 
+def _ensure_detector():
+    """延迟初始化检测器：权重缺失时返回 None，Web 服务仍可启动。"""
+    global detector
+    if detector is not None:
+        return detector
+
+    model_path = config.get('algorithm', {}).get('yolo_model', 'models/weights/yolo26n.pt')
+    if not os.path.isabs(model_path):
+        model_path = os.path.join(os.path.dirname(__file__), model_path)
+    if not os.path.isfile(model_path):
+        logger.error("YOLO 权重不存在，检测功能不可用: %s", model_path)
+        return None
+
+    detector = QueueDetector(model_path=model_path)
+    return detector
+
+
 def _apply_loaded_config(new_config):
     global config, camera_source, simulation_mode, camera_ref_width, camera_ref_height, process_fps, stream_fps, roi, queue_defs, exclude_rois, dining_zone, algo, predictor, video_meta_cache
 
@@ -73,20 +90,26 @@ def _apply_loaded_config(new_config):
     dining_zone = config.get('dining_zone')
     algo = config.get('algorithm', {})
     
-    detector.set_params(
-        conf_threshold=algo.get('conf_threshold', 0.25),
-        imgsz=algo.get('imgsz', 1280),
-        min_aspect_ratio=algo.get('min_aspect_ratio', 0.5),
-        max_aspect_ratio=algo.get('max_aspect_ratio', 5.0),
-        min_height=algo.get('min_height', 15)
-    )
+    if detector is None:
+        _ensure_detector()
+    if detector is not None:
+        detector.set_params(
+            conf_threshold=algo.get('conf_threshold', 0.25),
+            imgsz=algo.get('imgsz', 1280),
+            min_aspect_ratio=algo.get('min_aspect_ratio', 0.5),
+            max_aspect_ratio=algo.get('max_aspect_ratio', 5.0),
+            min_height=algo.get('min_height', 15)
+        )
     
     zone_manager.load_zones_from_config(config)
     
-    predictor.open_windows = max(1, algo.get('window_count', predictor.open_windows))
-    predictor.avg_service_time = algo.get('avg_service_time', predictor.avg_service_time)
-    predictor.mu = 1.0 / predictor.avg_service_time if predictor.avg_service_time else predictor.mu
+    # 服务时间单位：settings.yaml 为秒/人，由 predictor 内部换算为 人/分钟
+    predictor.set_open_windows(algo.get('window_count', predictor.open_windows))
+    predictor.set_service_time(algo.get('avg_service_time', predictor.avg_service_time))
     video_meta_cache = None
+
+_apply_loaded_config(config)
+
 
 def _normalize_camera_source(src):
     if isinstance(src, int):
@@ -194,7 +217,6 @@ def _compute_stats_from_boxes(boxes, track_ids=None):
     
     raw_total = sum(zone_counts.values())
     
-    latest_p = db.get_latest_ratio()
     final_count = fusion_filter.add_measurement(raw_total, entry_flow=None)
     
     wait_time = predictor.predict_wait_time_minutes(final_count)
@@ -237,10 +259,9 @@ def gen_frames():
             smoothed_count = predictor.get_smoothed_count()
             
             # 4. Integrate Team Data (Dynamic calibration)
-            latest_p = db.get_latest_ratio()
-            calibrator.ratio = latest_p # Dynamic update from Xi Zhenting's data
+            # 人工数据接入留待 P1，当前仅用检测值进入融合
             
-            final_count = calibrator.correct_count(smoothed_count)
+            final_count = fusion_filter.add_measurement(smoothed_count)
             wait_time = predictor.predict_wait_time_minutes(final_count)
             # Make sure to use the new thresholds
             congestion = predictor.get_congestion_level(final_count)
@@ -272,7 +293,16 @@ def gen_frames():
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
             time.sleep(1) # Slow down simulation
-            
+
+    if detector is None:
+        logger.error("检测器不可用，视频流已停止")
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        cv2.putText(frame, "Detector Unavailable", (140, 240), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+        ret, buffer = cv2.imencode('.jpg', frame)
+        yield (b'--frame\r\n'
+               b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
+        return
+
     normalized_source, is_file_source = _normalize_camera_source(camera_source)
     cap = cv2.VideoCapture(normalized_source)
     
@@ -341,7 +371,7 @@ def gen_frames():
 
             last_detect_ts = now
 
-        stats_for_draw = _compute_stats_from_boxes(last_boxes, last_track_ids)
+        # 不要在此重复调用 _compute_stats_from_boxes：每帧多喂一次卡尔曼滤波会污染状态
         
         roi_vertices = []
         for zone_name in zone_manager.zones:
@@ -536,6 +566,9 @@ def get_video_frame():
     if not ok:
         return jsonify({"error": "read_failed"}), 500
 
+    if detector is None:
+        return jsonify({"error": "detector_unavailable"}), 500
+
     scaled_roi = _scale_roi_if_needed(frame, roi)
     detector.set_roi(scaled_roi)
     if camera_ref_height:
@@ -653,10 +686,8 @@ def input_window_event():
     data = request.json
     db.add_window_event(data.get('window_id'), data.get('type'), data.get('time'))
     
-    # Sync to predictor
-    # For a real implementation, we might want to fetch all 'today' events
-    # Here we just demo a simple update
-    predictor.active_events.append(data)
+    # 窗口事件进入融合层：开窗/关窗/沸腾会改变有效服务容量
+    fusion_filter.add_window_event(data.get('window_id'), data.get('type'))
     return jsonify({"status": "success"})
 
 @app.route('/api/input/ratio', methods=['POST'])

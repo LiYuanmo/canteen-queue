@@ -67,6 +67,8 @@ algorithm:
   min_aspect_ratio: 0.3
   max_aspect_ratio: 8.0
   social_distance: 0.6
+  # 秒/人。训练与推理共用此值，改这里两端同时生效；
+  # 最终应以 data_source/wei_speed.csv 的实测均值为准（当前口径待与采集同学确认）
   avg_service_time: 45
   window_count: 6
 congestion_levels:

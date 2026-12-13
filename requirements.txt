@@ -4,6 +4,7 @@ flask
 pyyaml
 pandas
 numpy
+shapely
 scikit-learn
 torch
 torch-geometric
